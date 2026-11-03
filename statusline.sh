@@ -61,10 +61,12 @@ level_of() {
 # --- helpers ---
 
 # pct_str <percent>: integer, but two decimals in the 90–100% range (91.23) —
-# near the limit every fraction counts. Input is already floored to 0.01 in jq.
+# near the limit every fraction counts. Only when the value is fractional:
+# rate limits arrive as integers, and "98.00" would be fake precision.
+# Input is already floored to 0.01 in jq.
 pct_str() {
   local p="$1"
-  if (( ${p%.*} >= 90 && ${p%.*} < 100 )); then LC_NUMERIC=C printf '%.2f' "$p"
+  if [[ "$p" == *.* ]] && (( ${p%.*} >= 90 && ${p%.*} < 100 )); then LC_NUMERIC=C printf '%.2f' "$p"
   else printf '%d' "${p%.*}"
   fi
 }
@@ -153,7 +155,12 @@ mapfile -t F < <(jq -r '
     (.effort.level // ""),
     (if .thinking.enabled == false then "off" else "" end),
     (if .fast_mode == true then "on" else "" end),
-    (.context_window.used_percentage | if . == null then "" else (. * 100 | floor) / 100 end),
+    # used_percentage is an integer — compute the exact value from tokens when possible
+    (.context_window as $c
+     | if ($c.total_input_tokens // null) != null and ($c.context_window_size // 0) > 0
+       then ($c.total_input_tokens * 10000 / $c.context_window_size | floor) / 100
+       elif $c.used_percentage != null then ($c.used_percentage * 100 | floor) / 100
+       else "" end),
     (.context_window.total_input_tokens // ""),
     (.context_window.context_window_size // "")
   ]
