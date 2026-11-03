@@ -60,6 +60,15 @@ level_of() {
 
 # --- helpers ---
 
+# pct_str <percent>: integer, but two decimals in the 90–100% range (91.23) —
+# near the limit every fraction counts. Input is already floored to 0.01 in jq.
+pct_str() {
+  local p="$1"
+  if (( ${p%.*} >= 90 && ${p%.*} < 100 )); then LC_NUMERIC=C printf '%.2f' "$p"
+  else printf '%d' "${p%.*}"
+  fi
+}
+
 # bar <pct> <width> <level>
 bar() {
   local p="$1" width="$2" filled empty out=""
@@ -101,8 +110,9 @@ human_duration() {
 
 # rate_part <label> <used%> <pace×100> <seconds to reset>
 rate_part() {
-  local label="$1" pct="$2" pace="$3" left="$4" lvl b pace_str="" cd="" runout=""
-  [ -z "$pct" ] && return
+  local label="$1" raw="$2" pace="$3" left="$4" pct lvl b pace_str="" cd="" runout=""
+  [ -z "$raw" ] && return
+  pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
   (( pct >= 95 )) && lvl=3
   (( pct >= 80 && lvl < 2 )) && lvl=2
@@ -117,7 +127,7 @@ rate_part() {
     fi
   fi
   [ -n "$left" ] && cd=" ${C_DIM}($(human_duration "$left")${runout})${C_RESET}"
-  printf '%s%s:%s%s %s%d%%%s%s%s' "$C_DIM" "$label" "$C_RESET" "$b" "$TXT" "$pct" "$C_RESET" "$pace_str" "$cd"
+  printf '%s%s:%s%s %s%s%%%s%s%s' "$C_DIM" "$label" "$C_RESET" "$b" "$TXT" "$(pct_str "$raw")" "$C_RESET" "$pace_str" "$cd"
 }
 
 # --- extract fields + compute pace (single jq pass) ---
@@ -135,7 +145,7 @@ mapfile -t F < <(jq -r '
           | (if $u >= 100 then 99900
              elif $u <= 0 then 0
              else (($u / $el) / ((100 - $u) / $left) * 100 | floor) end) as $p
-          | [$u, ([$p, 99900] | min), $left]
+          | [(.used_percentage * 100 | floor) / 100, ([$p, 99900] | min), $left]
         end
     end;
   [
@@ -143,7 +153,7 @@ mapfile -t F < <(jq -r '
     (.effort.level // ""),
     (if .thinking.enabled == false then "off" else "" end),
     (if .fast_mode == true then "on" else "" end),
-    (.context_window.used_percentage // ""),
+    (.context_window.used_percentage | if . == null then "" else (. * 100 | floor) / 100 end),
     (.context_window.total_input_tokens // ""),
     (.context_window.context_window_size // "")
   ]
@@ -199,9 +209,9 @@ if [ -n "$ctx_used" ]; then
     ctx_abs=" ${C_DIM}($(human_tokens "$ctx_cur")/$(human_tokens "$ctx_max"))${C_RESET}"
   fi
   if (( lvl >= 3 )); then
-    ctx_pct_str="${TXT} ⚠ ${ctx_p}% /compact ${C_RESET}"
+    ctx_pct_str="${TXT} ⚠ $(pct_str "$ctx_used")% /compact ${C_RESET}"
   else
-    ctx_pct_str="${TXT}${ctx_p}%${C_RESET}"
+    ctx_pct_str="${TXT}$(pct_str "$ctx_used")%${C_RESET}"
   fi
   ctx_part="${C_DIM}ctx:${C_RESET}${ctx_bar} ${ctx_pct_str}${ctx_abs}"
 fi
