@@ -110,9 +110,9 @@ human_duration() {
   fi
 }
 
-# rate_part <label> <used%> <pace×100> <seconds to reset>
+# rate_part <label> <used%> <pace×100> <seconds to reset> [always show multiplier: 1]
 rate_part() {
-  local label="$1" raw="$2" pace="$3" left="$4" pct lvl b pace_str="" cd="" runout=""
+  local label="$1" raw="$2" pace="$3" left="$4" always="$5" pct lvl b pace_str="" cd="" runout=""
   [ -z "$raw" ] && return
   pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
@@ -120,11 +120,11 @@ rate_part() {
   (( pct >= 80 && lvl < 2 )) && lvl=2
   b=$(bar "$pct" 6 "$lvl")
   level_color "$lvl"
-  # show the multiplier only when burning faster than sustainable,
-  # plus how long the remainder lasts at this pace: (100 - used) / rate = left / pace
-  if [ -n "$pace" ] && (( pace >= PACE_WARN )); then
+  # show the multiplier when burning faster than sustainable (or always, if asked),
+  # and on overspend — how long the remainder lasts at this pace: (100 - used) / rate = left / pace
+  if [ -n "$pace" ] && { [ "$always" = 1 ] || (( pace >= PACE_WARN )); }; then
     printf -v pace_str ' %s×%d.%d%s' "$TXT" $(( pace / 100 )) $(( pace % 100 / 10 )) "$C_RESET"
-    if [ -n "$left" ] && (( pct < 100 )); then
+    if (( pace >= PACE_WARN )) && [ -n "$left" ] && (( pct < 100 )); then
       runout="${C_RESET} ${TXT}[$(human_duration $(( left * 100 / pace )))]${C_RESET}${C_DIM}"
     fi
   fi
@@ -225,7 +225,7 @@ fi
 
 # 4. Rate limits: 5h + 7d, colored by pace
 sess_str=$(rate_part "5ч" "$sess_pct" "$sess_pace" "$sess_left")
-week_str=$(rate_part "7д" "$week_pct" "$week_pace" "$week_left")
+week_str=$(rate_part "7д" "$week_pct" "$week_pace" "$week_left" 1)
 limits_part="$sess_str"
 if [ -n "$week_str" ]; then
   [ -n "$limits_part" ] && limits_part+=" ${C_DIM}·${C_RESET} "
@@ -234,7 +234,7 @@ fi
 
 # --- assemble ---
 
-sep="  ${C_DIM}|${C_RESET}  "
+sep=" ${C_DIM}|${C_RESET} "
 out=""
 for part in "$model_part" "$dir_part" "$ctx_part" "$limits_part"; do
   [ -z "$part" ] && continue
