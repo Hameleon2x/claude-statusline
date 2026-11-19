@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code status line
-#   model [effort] ⚡ | folder | ctx:bar %  (used/max) | 5ч:bar % ×pace (reset [runout]) · 7д:bar % ×pace (reset [runout])
+#   model [effort] ⚡ | folder | ctx:bar %  (used/max) | 5ч:% ×pace (reset [runout]) · 7д:% ×pace (reset [runout])
 # Input: session JSON on stdin (see https://code.claude.com/docs/en/statusline)
 # Requires: bash 4+, jq
 
@@ -112,13 +112,12 @@ human_duration() {
 
 # rate_part <label> <used%> <pace×100> <seconds to reset> [always show multiplier: 1]
 rate_part() {
-  local label="$1" raw="$2" pace="$3" left="$4" always="$5" pct lvl b pace_str="" cd="" runout=""
+  local label="$1" raw="$2" pace="$3" left="$4" always="$5" pct lvl pace_str="" cd="" runout=""
   [ -z "$raw" ] && return
   pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
   (( pct >= 95 )) && lvl=3
   (( pct >= 80 && lvl < 2 )) && lvl=2
-  b=$(bar "$pct" 6 "$lvl")
   level_color "$lvl"
   # show the multiplier when burning faster than sustainable (or always, if asked),
   # and on overspend — how long the remainder lasts at this pace: (100 - used) / rate = left / pace
@@ -129,7 +128,7 @@ rate_part() {
     fi
   fi
   [ -n "$left" ] && cd=" ${C_DIM}($(human_duration "$left")${runout})${C_RESET}"
-  printf '%s%s:%s%s %s%s%%%s%s%s' "$C_DIM" "$label" "$C_RESET" "$b" "$TXT" "$(pct_str "$raw")" "$C_RESET" "$pace_str" "$cd"
+  printf '%s%s:%s%s%s%%%s%s%s' "$C_DIM" "$label" "$C_RESET" "$TXT" "$(pct_str "$raw")" "$C_RESET" "$pace_str" "$cd"
 }
 
 # --- extract fields + compute pace (single jq pass) ---
