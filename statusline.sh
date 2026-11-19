@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code status line
-#   model [effort] ⚡ | folder | ctx:bar %  (used/max) | 5ч:% ×pace (reset [runout]) · 7д:% ×pace (reset [runout])
+#   model [effort] ⚡ | ctx:bar %  (used/max) | 5ч:% ×pace (reset [runout]) · 7д:% ×pace (reset [runout]) | folder
 # Input: session JSON on stdin (see https://code.claude.com/docs/en/statusline)
 # Requires: bash 4+, jq
 
@@ -235,7 +235,7 @@ fi
 
 sep=" ${C_DIM}|${C_RESET} "
 out=""
-for part in "$model_part" "$dir_part" "$ctx_part" "$limits_part"; do
+for part in "$model_part" "$ctx_part" "$limits_part" "$dir_part"; do
   [ -z "$part" ] && continue
   if [ -z "$out" ]; then out="$part"; else out+="${sep}${part}"; fi
 done
