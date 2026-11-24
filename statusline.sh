@@ -117,7 +117,6 @@ rate_part() {
   pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
   (( pct >= 95 )) && lvl=3
-  (( pct >= 80 && lvl < 2 )) && lvl=2
   level_color "$lvl"
   # the multiplier is always shown; on overspend — also how long the remainder lasts
   # at this pace: (100 - used) / rate = left / pace
