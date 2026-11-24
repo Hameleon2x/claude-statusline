@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code status line
-#   model [effort] ⚡ | ctx:bar %  (used/max) | 5ч:% ×pace (reset [runout]) · 7д:% ×pace (reset [runout]) | folder
+#   model [effort] ⚡ | ctx:bar %  (used/max) | 5ч:% ×N (reset [runout]) · 7д:% ×N (reset [runout]) | folder
 # Input: session JSON on stdin (see https://code.claude.com/docs/en/statusline)
 # Requires: bash 4+, jq
 
@@ -110,19 +110,19 @@ human_duration() {
   fi
 }
 
-# rate_part <label> <used%> <pace×100> <seconds to reset> [always show multiplier: 1]
+# rate_part <label> <used%> <pace×100> <seconds to reset> <shown multiplier×100>
 rate_part() {
-  local label="$1" raw="$2" pace="$3" left="$4" always="$5" pct lvl pace_str="" cd="" runout=""
+  local label="$1" raw="$2" pace="$3" left="$4" shown="$5" pct lvl pace_str="" cd="" runout=""
   [ -z "$raw" ] && return
   pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
   (( pct >= 95 )) && lvl=3
   (( pct >= 80 && lvl < 2 )) && lvl=2
   level_color "$lvl"
-  # show the multiplier when burning faster than sustainable (or always, if asked),
-  # and on overspend — how long the remainder lasts at this pace: (100 - used) / rate = left / pace
-  if [ -n "$pace" ] && { [ "$always" = 1 ] || (( pace >= PACE_WARN )); }; then
-    printf -v pace_str ' %s×%d.%d%s' "$TXT" $(( pace / 100 )) $(( pace % 100 / 10 )) "$C_RESET"
+  # the multiplier is always shown; on overspend — also how long the remainder lasts
+  # at this pace: (100 - used) / rate = left / pace
+  if [ -n "$pace" ]; then
+    printf -v pace_str ' %s×%d.%d%s' "$TXT" $(( shown / 100 )) $(( shown % 100 / 10 )) "$C_RESET"
     if (( pace >= PACE_WARN )) && [ -n "$left" ] && (( pct < 100 )); then
       runout="${C_RESET} ${TXT}[$(human_duration $(( left * 100 / pace )))]${C_RESET}${C_DIM}"
     fi
@@ -132,21 +132,24 @@ rate_part() {
 }
 
 # --- extract fields + compute pace (single jq pass) ---
-# pace = (used / elapsed) / ((100 - used) / left), elapsed clamped so the first minutes aren't noise
+# pace = (used / elapsed) / ((100 - used) / left), elapsed clamped so the first minutes aren't noise.
+# Near reset pace collapses to ×0 when under budget, so below ×1 the shown multiplier is the share
+# of schedule instead: used / (100 · elapsed / window). Both equal ×1 at the same point.
 
 mapfile -t F < <(jq -r '
   def pace($w; $minel):
-    if . == null or .used_percentage == null or .resets_at == null then ["", "", ""]
+    if . == null or .used_percentage == null or .resets_at == null then ["", "", "", ""]
     else
       (.used_percentage | floor) as $u
       | ((.resets_at | tonumber) - now | floor) as $left
-      | if $left <= 0 then ["", "", ""]
+      | if $left <= 0 then ["", "", "", ""]
         else
           ([($w - $left), $minel] | max) as $el
           | (if $u >= 100 then 99900
              elif $u <= 0 then 0
              else (($u / $el) / ((100 - $u) / $left) * 100 | floor) end) as $p
-          | [(.used_percentage * 100 | floor) / 100, ([$p, 99900] | min), $left]
+          | (if $p >= 100 then $p else ($u * ($el + $left) / $el | floor) end) as $s
+          | [(.used_percentage * 100 | floor) / 100, ([$p, 99900] | min), $left, ([$s, 99900] | min)]
         end
     end;
   [
@@ -179,9 +182,9 @@ fast="${F[3]}"
 ctx_used="${F[4]}"
 ctx_cur="${F[5]}"
 ctx_max="${F[6]}"
-sess_pct="${F[7]}"  sess_pace="${F[8]}"  sess_left="${F[9]}"
-week_pct="${F[10]}" week_pace="${F[11]}" week_left="${F[12]}"
-dir="${F[13]}"
+sess_pct="${F[7]}"  sess_pace="${F[8]}"  sess_left="${F[9]}"  sess_shown="${F[10]}"
+week_pct="${F[11]}" week_pace="${F[12]}" week_left="${F[13]}" week_shown="${F[14]}"
+dir="${F[15]}"
 
 # --- build parts ---
 
@@ -223,8 +226,8 @@ if [ -n "$ctx_used" ]; then
 fi
 
 # 4. Rate limits: 5h + 7d, colored by pace
-sess_str=$(rate_part "5ч" "$sess_pct" "$sess_pace" "$sess_left")
-week_str=$(rate_part "7д" "$week_pct" "$week_pace" "$week_left" 1)
+sess_str=$(rate_part "5ч" "$sess_pct" "$sess_pace" "$sess_left" "$sess_shown")
+week_str=$(rate_part "7д" "$week_pct" "$week_pace" "$week_left" "$week_shown")
 limits_part="$sess_str"
 if [ -n "$week_str" ]; then
   [ -n "$limits_part" ] && limits_part+=" ${C_DIM}·${C_RESET} "
