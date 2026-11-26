@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code status line
-#   model [effort] ⚡ | ctx:bar %  (used/max) | 5ч:% ×N (reset [runout]) · 7д:% ×N (reset [runout]) | folder
+#   model [effort] ⚡ | ctx:% (used/max) | 5ч:% ×N (reset [runout]) · 7д:% ×N (reset [runout]) | folder
 # Input: session JSON on stdin (see https://code.claude.com/docs/en/statusline)
 # Requires: bash 4+, jq
 
@@ -22,6 +22,7 @@ CTX_CRIT_TOK=${CTX_CRIT_TOK:-800000}
 PACE_WARN=${PACE_WARN:-100}                 # yellow: at this pace you hit the limit before reset
 PACE_HIGH=${PACE_HIGH:-150}                 # red
 PACE_CRIT=${PACE_CRIT:-250}                 # critical (also: limit ≥ 95% used)
+SESS_TIME_PACE=${SESS_TIME_PACE:-70}        # 5h: time to reset only when the shown multiplier is above this (×100)
 
 # --- colors ---
 
@@ -38,13 +39,13 @@ if [ -n "$NO_COLOR" ]; then
   C_RESET="" C_DIM="" C_GREEN="" C_YELLOW="" C_RED="" C_MODEL="" C_DIR="" C_CRIT=""
 fi
 
-# level 0..3 -> $COL (bar color) and $TXT (percent text color)
+# level 0..3 -> $TXT (text color)
 level_color() {
   case "$1" in
-    0) COL="$C_GREEN"  TXT="$C_GREEN" ;;
-    1) COL="$C_YELLOW" TXT="$C_YELLOW" ;;
-    2) COL="$C_RED"    TXT="$C_RED" ;;
-    *) COL="$C_RED"    TXT="$C_CRIT" ;;
+    0) TXT="$C_GREEN" ;;
+    1) TXT="$C_YELLOW" ;;
+    2) TXT="$C_RED" ;;
+    *) TXT="$C_CRIT" ;;
   esac
 }
 
@@ -71,22 +72,6 @@ pct_str() {
   fi
 }
 
-# bar <pct> <width> <level>
-bar() {
-  local p="$1" width="$2" filled empty out=""
-  filled=$(( (p * width + 50) / 100 ))
-  (( filled < 0 ))     && filled=0
-  (( filled > width )) && filled=$width
-  empty=$(( width - filled ))
-  level_color "$3"
-  out="$COL"
-  while (( filled-- > 0 )); do out+="█"; done
-  out+="${C_RESET}${C_DIM}"
-  while (( empty--  > 0 )); do out+="░"; done
-  out+="$C_RESET"
-  printf '%s' "$out"
-}
-
 human_tokens() {
   local t="$1"
   case "$t" in ''|*[!0-9]*) return ;; esac
@@ -110,9 +95,10 @@ human_duration() {
   fi
 }
 
-# rate_part <label> <used%> <pace×100> <seconds to reset> <shown multiplier×100>
+# rate_part <label> <used%> <pace×100> <seconds to reset> <shown multiplier×100> [time threshold×100]
+# With a threshold the time to reset is shown only when the displayed multiplier (one decimal) is above it.
 rate_part() {
-  local label="$1" raw="$2" pace="$3" left="$4" shown="$5" pct lvl pace_str="" cd="" runout=""
+  local label="$1" raw="$2" pace="$3" left="$4" shown="$5" min="$6" pct lvl pace_str="" cd="" runout=""
   [ -z "$raw" ] && return
   pct=${raw%.*}
   lvl=$(level_of "${pace:-0}" "$PACE_WARN" "$PACE_HIGH" "$PACE_CRIT")
@@ -126,6 +112,7 @@ rate_part() {
       runout="${C_RESET} ${TXT}[$(human_duration $(( left * 100 / pace )))]${C_RESET}${C_DIM}"
     fi
   fi
+  [ -n "$min" ] && [ -n "$shown" ] && (( shown / 10 <= min / 10 )) && left=""
   [ -n "$left" ] && cd=" ${C_DIM}($(human_duration "$left")${runout})${C_RESET}"
   printf '%s%s:%s%s%s%%%s%s%s' "$C_DIM" "$label" "$C_RESET" "$TXT" "$(pct_str "$raw")" "$C_RESET" "$pace_str" "$cd"
 }
@@ -201,7 +188,7 @@ fi
 dir_part=""
 [ -n "$dir" ] && dir_part="${C_DIR}${dir}${C_RESET}"
 
-# 3. Context: bar + % + (used/max). Critical gets a red badge with a hint.
+# 3. Context: % + (used/max). Critical gets a red badge with a hint.
 ctx_part=""
 if [ -n "$ctx_used" ]; then
   printf -v ctx_p '%.0f' "$ctx_used"
@@ -210,7 +197,6 @@ if [ -n "$ctx_used" ]; then
     tl=$(level_of "$ctx_cur" "$CTX_WARN_TOK" "$CTX_HIGH_TOK" "$CTX_CRIT_TOK")
     (( tl > lvl )) && lvl=$tl ;;
   esac
-  ctx_bar=$(bar "$ctx_p" 10 "$lvl")
   level_color "$lvl"
   ctx_abs=""
   if [ -n "$ctx_cur" ] && [ -n "$ctx_max" ]; then
@@ -221,11 +207,11 @@ if [ -n "$ctx_used" ]; then
   else
     ctx_pct_str="${TXT}$(pct_str "$ctx_used")%${C_RESET}"
   fi
-  ctx_part="${C_DIM}ctx:${C_RESET}${ctx_bar} ${ctx_pct_str}${ctx_abs}"
+  ctx_part="${C_DIM}ctx:${C_RESET}${ctx_pct_str}${ctx_abs}"
 fi
 
 # 4. Rate limits: 5h + 7d, colored by pace
-sess_str=$(rate_part "5ч" "$sess_pct" "$sess_pace" "$sess_left" "$sess_shown")
+sess_str=$(rate_part "5ч" "$sess_pct" "$sess_pace" "$sess_left" "$sess_shown" "$SESS_TIME_PACE")
 week_str=$(rate_part "7д" "$week_pct" "$week_pace" "$week_left" "$week_shown")
 limits_part="$sess_str"
 if [ -n "$week_str" ]; then
